@@ -8,6 +8,11 @@ Cause2Cure is an academic research prototype for analysing treatment response in
 
 **Research status:** Conference accepted and presented; proceedings publication in progress (status supplied by the project team). The manuscript is withheld while redistribution permission is uncertain; see [paper information](paper/README.md).
 
+
+## Contents
+
+[Problem and research objectives](#problem-and-research-objectives) · [System architecture](#system-architecture) · [Methodology](#methodology) · [Dataset and evaluation](#dataset-and-evaluation) · [Research limitations](#research-limitations) · [Repository contents](#repository-contents) · [Setup documentation](#setup-documentation) · [Paper and documentation](#paper-and-documentation) · [Team and academic guidance](#team-and-academic-guidance) · [Following an input through the research implementation](#following-an-input-through-the-research-implementation)
+
 ## Problem and research objectives
 
 Treatment response can vary between patient profiles, while a predicted outcome alone does not explain the model or identify a causal treatment effect. The project investigates how to:
@@ -117,8 +122,55 @@ This is a source and evidence archive. Serialized fitted models and the bundled 
 
 ## Team and academic guidance
 
-**Project team:** Aditya Hambire, Kaustubh Jadhav and Shubham Jainapur.  
-**Academic guide:** Prof. Devanand Bathe.  
+**Project team:** Aditya Hambire, Kaustubh Jadhav and Shubham Jainapur.
+**Academic guide:** Prof. Devanand Bathe.
 Department of Artificial Intelligence and Data Science, K. J. Somaiya Institute of Technology, Mumbai, India.
 
 No individual contribution allocation is asserted. Please preserve the original team and manuscript attribution. Public availability does not grant a licence; see [RIGHTS.md](RIGHTS.md).
+
+## Following an input through the research implementation
+
+The research question combines several distinct tasks. A classifier predicts the recorded treatment-response label. Clustering supplies descriptive patient context. SHAP explains the classifier's output. Predictive what-if edits recompute an output under changed input values, while the causal module estimates an adjusted treatment contrast. Keeping these outputs identifiable lets a reader understand what evidence each screen provides.
+
+```mermaid
+flowchart TD
+  A[Synthetic baseline records] --> B[Predictive feature preparation]
+  B --> C[Saved classifier]
+  B --> D[Scaled six-feature clustering]
+  C --> E[Probability and SHAP explanation]
+  C --> F[Predictive what-if edits]
+  A --> G[Baseline covariates and treatment presence]
+  G --> H[Cross-fitted AIPW and X-Learner]
+  E --> I[FastAPI and dashboard]
+  D --> I
+  F --> I
+  H --> I
+```
+
+### Treatment definitions and adjustment
+
+`src/causal.py::treatment_indicator` maps a baseline drug field to a binary presence indicator using `drug_v1 > 0`. Adjustment includes age, gender, BMI, baseline HbA1c/glucose/blood pressure, adherence, diet and exercise, together with other baseline drug-presence indicators. The module explicitly identifies follow-up variables as downstream. This structure is central to interpreting an add-on contrast because conditioning on treatment consequences would change the estimand.
+
+The causal module declares five drug classes, propensity clipping at 0.05, a random seed of 42 and 400 bootstrap replicates. Those settings describe the source implementation. They do not independently establish overlap, unconfoundedness or valid clinical transport. Population AIPW and conditional X-Learner outputs answer different questions from the classifier's probability.
+
+### Interpreting the recorded classification result
+
+The confusion matrix provides a concrete view of the recorded Random Forest outcome. With class order `[Effective, Not Effective]`, 439 effective cases and 148 not-effective cases lie on the diagonal, while 132 and 121 lie off it. The minority-class recall is `148 / (121 + 148)`, explaining the approximately 55.0% value in the table. The 587 correct labels out of 840 explain the rounded 69.9% accuracy. These calculations check the reported table's internal consistency without retraining the classifier.
+
+The saved ROC-AUC comparison favors Random Forest by the recorded selection criterion, even though Gradient Boosting has slightly higher accuracy. The result illustrates why the selection metric matters with unequal class counts. Predictive edits, cluster labels and SHAP plots add context to this classifier, while the synthetic-data and protocol qualifications above govern interpretation.
+
+### Navigating and reproducing the archive
+
+| Source | Implementation role |
+|---|---|
+| `src/train_models.py` | Predictive fitting, selection and plotting |
+| `src/train_causal.py`, `src/causal.py` | Causal fitting and effect artifacts |
+| `src/api.py` | Loads fitted artifacts and serves research outputs |
+| `src/explainability.py` | Tree-based feature attribution |
+| `src/recommendations.py` | Rule-based predictive scenario handling |
+| `src/dashboard.html` | Embedded React dashboard |
+| `src/models/` | Published metadata and original plots |
+
+Start with the setup document's artifact inventory before launching the API. The frontend and API also use different port constants in this archive, which must be aligned for a local runtime review. Reproduction should first restore trusted fitted artifacts or establish a separately documented training run, then compare its dataset, split and preprocessing with the recorded protocol. The existing team attribution and rights statement apply throughout this archive.
+
+[22 November documentation checks](docs/DOCUMENTATION_REVIEW.md)
