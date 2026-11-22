@@ -1,13 +1,12 @@
 # Cause2Cure
 
-**Causal AI for drug effectiveness across patient groups**
+Research on diabetes treatment response using synthetic data, prediction, patient clustering and causal estimation.
 
-Cause2Cure is an academic research prototype for analysing treatment response in Type 2 diabetes. It combines outcome prediction, patient stratification, model explanations, predictive what-if scenarios and observational causal estimation. This repository curates the existing project source and research evidence for portfolio review.
+Treatment-response predictions, model explanations and causal estimates answer different questions. Cause2Cure brings them into one research workflow for exploring Type 2 diabetes patient profiles. Its FastAPI service and React dashboard connect saved predictive and clustering artifacts with SHAP explanations, editable what-if inputs and baseline-adjusted treatment comparisons.
 
-**Research scope:** All reported experiments use synthetic data. The results do not establish clinical effectiveness, validate prescribing decisions or demonstrate benefit to real patients.
+The repository includes the synthetic dataset, original model plots and recorded evaluation metadata. The project team’s research materials explain how to interpret each output and where the manuscript and supplied implementation differ.
 
-**Research status:** Conference accepted and presented; proceedings publication in progress (status supplied by the project team). The manuscript is withheld while redistribution permission is uncertain; see [paper information](paper/README.md).
-
+[Recorded results](#dataset-and-evaluation) · [Original architecture figure](#system-architecture) · [Technical report](docs/TECHNICAL_REPORT.md) · [Data dictionary](docs/DATA.md) · [Setup and artifact requirements](docs/SETUP.md)
 
 ## Contents
 
@@ -72,6 +71,10 @@ Additional original [confusion matrix](src/models/plots/confusion_matrix.png) an
 The paper's single worked example changes predicted effectiveness from 22.9% to **71.0%** after lifestyle/adherence edits. **71.0% is a scenario probability, not classification accuracy.** Its reported insulin CATE is +9.7 percentage points and population AIPW estimate is +4.3 percentage points. These are synthetic-data estimates, not clinically validated treatment effects; the paper and ZIP differ on the population confidence interval, as documented in the [report](docs/TECHNICAL_REPORT.md).
 
 ## Research limitations
+
+**Research scope:** All reported experiments use synthetic data. The results do not establish clinical effectiveness, validate prescribing decisions or demonstrate benefit to real patients.
+
+**Research status:** Conference accepted and presented; proceedings publication in progress (status supplied by the project team). The manuscript is withheld while redistribution permission is uncertain; see [paper information](paper/README.md).
 
 - Synthetic data and an undocumented generation process limit external validity; there is no clinical effectiveness evaluation.
 - Predictive discrimination is modest; Random Forest accuracy exceeds the majority baseline by approximately 1.9 percentage points.
