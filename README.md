@@ -8,23 +8,7 @@ Explainable treatment-response research for Type 2 diabetes, with baseline predi
 
 ## Architecture
 
-```mermaid
-flowchart LR
-    UI[React dashboard] <--> API[FastAPI]
-    API --> B[Baseline inputs]
-    B --> P[Predictive classifier]
-    B --> C[Standardized K-Means]
-    P --> S[SHAP]
-    P --> W[Predictive what-if]
-    B --> E[AIPW and X-Learner]
-    E --> R[Optional Gemini review]
-    S --> R
-    C --> R
-    API <--> DB[(SQLAlchemy and SQLite)]
-    DB --> M[Retrain and evaluate challenger]
-    M --> V[Version registry and rollback]
-    V --> P
-```
+![DiaCDSS architecture: baseline prediction, clustering, causal analysis and the model lifecycle](docs/figures/diacdss-architecture.svg)
 
 Predict & Intake displays effectiveness probabilities and cluster assignment. Follow-up outcomes feed the registry. Research views expose historical metrics, curves and cluster summaries. The optional Gemini layer turns structured results into five review points with output validation. It adds no independent quantitative evidence, and its prompts cannot guarantee safe clinical interpretation.
 
