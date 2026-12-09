@@ -1,5 +1,7 @@
 # Cause2Cure: short technical report
 
+> Historical archive notes. For the December source, see [the current implementation and setup](FINAL_IMPLEMENTATION.md).
+
 ## Purpose and evidence
 
 This report summarises the supplied seven-page IEEE-format manuscript, final 27-slide presentation and archived implementation. It is an archival synthesis, not a new experiment. Publication status is conference accepted and presented; proceedings publication in progress, according to the team. The manuscript PDF is withheld pending redistribution permission.

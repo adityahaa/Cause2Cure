@@ -32,9 +32,10 @@ def train_shap_metadata() -> dict:
     return result
 
 
-def explain_patient(model, features: list[str], patient_values: dict) -> dict:
+def explain_patient(model, features: list[str], patient_values: dict, explainer=None) -> dict:
     frame = pd.DataFrame([[patient_values[name] for name in features]], columns=features)
-    explainer = shap.TreeExplainer(model)
+    if explainer is None:
+        explainer = shap.TreeExplainer(model)
     values, base = _effective_values(explainer, frame)
     contributions = [{"feature": name, "value": float(frame.iloc[0][name]), "shap_value": round(float(value), 6),
                       "direction": "increases predicted effectiveness" if value > 0 else "decreases predicted effectiveness" if value < 0 else "no contribution"}

@@ -1,5 +1,7 @@
 # Dependency documentation
 
+> Historical archive notes. For the December source, see [the current implementation and setup](FINAL_IMPLEMENTATION.md).
+
 The root `requirements.txt` is the original declared dependency list, copied unchanged. It is not a lockfile and was not installed or resolved during publication.
 
 | Role | Declared packages |

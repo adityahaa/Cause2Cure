@@ -2,9 +2,31 @@
 import json
 import os
 from pathlib import Path
+import random
+import re
+import time
 
 from dotenv import load_dotenv
 from google import genai
+from google.genai import errors, types
+
+
+# ============================================================
+# Error Classes
+# ============================================================
+
+class GeminiServiceError(RuntimeError):
+    """Raised for transient service, rate-limit, quota, or network errors."""
+    def __init__(self, message: str = "Gemini recommendation service is temporarily unavailable.", status_code: int = 503):
+        super().__init__(message)
+        self.status_code = status_code
+
+
+class GeminiConfigError(RuntimeError):
+    """Raised when API key or client configuration is invalid."""
+    def __init__(self, message: str = "GEMINI_API_KEY is not configured or invalid.", status_code: int = 500):
+        super().__init__(message)
+        self.status_code = status_code
 
 
 # ============================================================
@@ -16,10 +38,13 @@ load_dotenv(BASE_DIR / ".env")
 
 def _get_client():
     """Create the Gemini client only when the recommendation endpoint is used."""
-    api_key = os.getenv("GEMINI_API_KEY")
+    api_key = (os.getenv("GEMINI_API_KEY") or "").strip().strip('"').strip("'")
     if not api_key:
-        raise RuntimeError("GEMINI_API_KEY is not configured.")
-    return genai.Client(api_key=api_key)
+        raise GeminiConfigError("GEMINI_API_KEY is not configured in environment.", status_code=500)
+    return genai.Client(
+        api_key=api_key,
+        http_options=types.HttpOptions(timeout=15000)
+    )
 
 
 # ============================================================
@@ -139,86 +164,111 @@ Return ONLY valid JSON using exactly this structure:
 
 
 # ============================================================
-# Recommendation Generator
+# Resilience Helpers
 # ============================================================
 
-def generate_recommendations(evidence):
-    """
-    Send structured Cause2Cure evidence to Gemini and return
-    exactly five validated recommendation objects.
-    """
+def _is_permanent_auth_error(exc: Exception) -> bool:
+    code = getattr(exc, "code", None)
+    msg = str(exc).lower()
+    if code in (401, 403):
+        return True
+    if any(k in msg for k in ["api key not valid", "invalid api key", "unauthenticated", "permission_denied", "api_key_invalid", "401"]):
+        return True
+    return False
 
-    client = _get_client()
-    prompt = (
-        SYSTEM_PROMPT
-        + "\n\nPATIENT EVIDENCE:\n"
-        + json.dumps(
-            evidence,
-            indent=2,
-            default=str
-        )
-    )
 
-    models_to_try = [
-        "gemini-3.5-flash",
-        "gemini-3.5-flash-lite",
-        "gemini-3.1-flash-lite",
-        "gemini-flash-lite-latest",
-    ]
+def _is_permanent_quota_error(exc: Exception) -> bool:
+    msg = str(exc).lower()
+    if "resource_exhausted" in msg and any(k in msg for k in ["daily", "quota exceeded", "quota_exceeded", "billing"]):
+        return True
+    return False
 
-    response = None
-    last_error = None
 
-    for model_name in models_to_try:
+def _is_retryable_error(exc: Exception) -> bool:
+    if _is_permanent_auth_error(exc) or _is_permanent_quota_error(exc):
+        return False
+
+    code = getattr(exc, "code", None)
+    if code == 404:
+        return False  # Model not found; try the next model immediately.
+    if code in (429, 500, 502, 503):
+        return True
+    if code == 504:
+        return False  # Fail over immediately instead of retrying a timeout.
+
+    msg = str(exc).lower()
+    if any(k in msg for k in ["deadline_exceeded", "deadline expired", "timeout", "timed out"]):
+        return False  # Fail over immediately instead of burning another timeout window on same model
+
+    if any(k in msg for k in ["high demand", "temporarily unavailable", "connection", "rate limit", "too many requests"]):
+        return True
+
+    import httpx
+    if isinstance(exc, (httpx.TimeoutException, TimeoutError)):
+        return False
+    if isinstance(exc, (httpx.NetworkError, ConnectionError)):
+        return True
+
+    return False
+
+
+def _get_retry_delay(exc: Exception, attempt: int) -> float:
+    resp = getattr(exc, "response", None)
+    headers = getattr(resp, "headers", {}) if resp else {}
+    retry_after_str = headers.get("retry-after") or headers.get("Retry-After")
+    if retry_after_str:
         try:
-            print(f"Trying {model_name}...")
+            val = float(retry_after_str)
+            if 0 < val <= 5.0:
+                return val
+        except ValueError:
+            pass
+    base_delay = 1.0 * (1.5 ** attempt)
+    jitter = random.uniform(0.1, 0.4)
+    return min(base_delay + jitter, 3.5)
 
-            response = client.models.generate_content(
-                model=model_name,
-                contents=prompt
-            )
 
-            print(f"Using {model_name}")
-            break
-
-        except Exception as exc:
-            last_error = exc
-            print(f"{model_name} unavailable: {exc}")
-
-    if response is None:
-        raise RuntimeError(
-            f"All Gemini models failed. Last error: {last_error}"
-        )
-
-    if not response.text:
+def _parse_and_validate_recommendations(text: str) -> dict:
+    if not text or not text.strip():
         raise ValueError("Gemini returned an empty response.")
 
-    text = response.text.strip()
+    cleaned = text.strip()
+    result = None
 
-    # Gemini may occasionally wrap JSON in markdown fences.
-    if text.startswith("```"):
-        text = text.replace("```json", "", 1)
-        text = text.replace("```", "", 1).strip()
-
+    # 1. Try parsing directly
     try:
-        result = json.loads(text)
+        result = json.loads(cleaned)
+    except json.JSONDecodeError:
+        pass
 
-    except json.JSONDecodeError as exc:
-        raise ValueError(
-            f"Gemini returned invalid JSON:\n{text}"
-        ) from exc
+    # 2. Try stripping markdown fences
+    if result is None:
+        candidate = re.sub(r"^```(?:json|JSON)?\s*", "", cleaned)
+        candidate = re.sub(r"\s*```$", "", candidate).strip()
+        try:
+            result = json.loads(candidate)
+        except json.JSONDecodeError:
+            pass
+
+    # 3. Extract outermost JSON object {...}
+    if result is None:
+        match = re.search(r"(\{[\s\S]*\})", cleaned)
+        if match:
+            try:
+                result = json.loads(match.group(1).strip())
+            except json.JSONDecodeError:
+                pass
+
+    if result is None or not isinstance(result, dict):
+        raise ValueError("Gemini response could not be parsed as a JSON object.")
 
     recommendations = result.get("recommendations")
-
     if not isinstance(recommendations, list):
-        raise ValueError(
-            "Gemini response does not contain a recommendations list."
-        )
+        raise ValueError("Gemini response does not contain a 'recommendations' list.")
 
     if len(recommendations) != 5:
         raise ValueError(
-            f"Expected exactly 5 recommendations, "
-            f"got {len(recommendations)}."
+            f"Expected exactly 5 recommendations, got {len(recommendations)}."
         )
 
     required_fields = {
@@ -237,34 +287,130 @@ def generate_recommendations(evidence):
     }
 
     for index, item in enumerate(recommendations, start=1):
-
         if not isinstance(item, dict):
-            raise ValueError(
-                f"Recommendation {index} is not a JSON object."
-            )
+            raise ValueError(f"Recommendation {index} is not a JSON object.")
 
         missing_fields = required_fields - set(item.keys())
-
         if missing_fields:
             raise ValueError(
-                f"Recommendation {index} is missing fields: "
-                f"{sorted(missing_fields)}"
+                f"Recommendation {index} is missing fields: {sorted(missing_fields)}"
             )
 
         if item["evidence_type"] not in allowed_evidence_types:
             raise ValueError(
-                f"Recommendation {index} has invalid evidence_type: "
-                f"{item['evidence_type']}"
+                f"Recommendation {index} has invalid evidence_type: {item['evidence_type']}"
             )
 
         for field in required_fields:
             if not isinstance(item[field], str) or not item[field].strip():
                 raise ValueError(
-                    f"Recommendation {index} has an empty/invalid "
-                    f"'{field}' field."
+                    f"Recommendation {index} has an empty/invalid '{field}' field."
                 )
 
     return result
+
+
+# ============================================================
+# Recommendation Generator
+# ============================================================
+
+
+def generate_recommendations(evidence):
+    """
+    Generate exactly five validated recommendations using Gemini.
+    Uses model fallback and controlled retry handling.
+    """
+
+    client = _get_client()
+
+    prompt = (
+        SYSTEM_PROMPT
+        + "\n\nPATIENT EVIDENCE:\n"
+        + json.dumps(evidence, indent=2, default=str)
+    )
+
+    # Prefer the model currently recommended by Gemini for new users.
+    # Keep the standard Flash model as a fallback where it is still enabled.
+    models_to_try = [
+        "gemini-3.5-flash-lite",
+        "gemini-2.5-flash",
+    ]
+
+    generation_config = types.GenerateContentConfig(
+        response_mime_type="application/json",
+        temperature=0.2,
+    )
+
+    last_error = None
+
+    for model_name in models_to_try:
+
+        for attempt in range(2):
+
+            try:
+                print(
+                    f"[Gemini] Trying {model_name}, "
+                    f"attempt {attempt + 1}"
+                )
+
+                response = client.models.generate_content(
+                    model=model_name,
+                    contents=prompt,
+                    config=generation_config,
+                )
+
+                if not response or not response.text:
+                    raise ValueError(
+                        f"{model_name} returned an empty response."
+                    )
+
+                # Validate JSON and recommendation structure.
+                result = _parse_and_validate_recommendations(
+                    response.text
+                )
+
+                print(
+                    f"[Gemini] Successfully generated "
+                    f"recommendations using {model_name}"
+                )
+
+                return result
+
+            except (GeminiConfigError, GeminiServiceError):
+                raise
+
+            except Exception as exc:
+
+                last_error = exc
+
+                print(
+                    f"[Gemini] {model_name} failed: {exc}"
+                )
+
+                if _is_permanent_auth_error(exc):
+                    raise GeminiConfigError(
+                        "Gemini API key is invalid or unauthorized.",
+                        status_code=401
+                    ) from exc
+
+                if _is_permanent_quota_error(exc):
+                    raise GeminiServiceError(
+                        "Gemini API quota exhausted.",
+                        status_code=429
+                    ) from exc
+
+                if attempt == 0 and _is_retryable_error(exc):
+                    delay = _get_retry_delay(exc, attempt)
+                    time.sleep(delay)
+                    continue
+
+                # Try the next model.
+                break
+
+    raise GeminiServiceError(
+        f"All Gemini models failed. Last error: {last_error}",
+        status_code=503
+    )
 
 
 # ============================================================

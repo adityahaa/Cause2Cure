@@ -1,5 +1,7 @@
 # Implementation boundaries and archival changes
 
+> Historical archive notes. For the December source, see [the current implementation and setup](FINAL_IMPLEMENTATION.md).
+
 The manuscript and presentation describe a broader system than the supplied ZIP. This repository retains the supplied snapshot rather than developing missing components.
 
 | Topic | Manuscript / presentation | Supplied ZIP |

@@ -1,6 +1,7 @@
 # Credentials and local configuration
 .env
 .env.*
+!.env.example
 *.pem
 *.key
 credentials*.json
@@ -23,6 +24,8 @@ htmlcov/
 *.pickle
 *.joblib
 *.db
+*.db-wal
+*.db-shm
 *.sqlite*
 registry/
 uploads/

@@ -1,5 +1,7 @@
 # Environment and existing entry points
 
+> Historical archive notes. For the December source, see [the current implementation and setup](FINAL_IMPLEMENTATION.md).
+
 These instructions are derived from existing files and were not executed. This repository is an archival source publication, not a working model release.
 
 ## Environment preparation

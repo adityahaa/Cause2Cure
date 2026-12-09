@@ -14,3 +14,4 @@ econml>=0.17.0
 dowhy>=0.14.0
 google-genai>=1.0.0
 python-dotenv>=1.0.0
+SQLAlchemy>=2,<3

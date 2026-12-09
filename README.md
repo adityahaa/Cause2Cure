@@ -1,179 +1,72 @@
 # Cause2Cure
 
-Research on diabetes treatment response using synthetic data, prediction, patient clustering and causal estimation.
+Explainable treatment-response research for Type 2 diabetes, with baseline prediction, causal analysis and model versioning.
 
-Treatment-response predictions, model explanations and causal estimates answer different questions. Cause2Cure brings them into one research workflow for exploring Type 2 diabetes patient profiles. Its FastAPI service and React dashboard connect saved predictive and clustering artifacts with SHAP explanations, editable what-if inputs and baseline-adjusted treatment comparisons.
+**Cause2Cure: Causal AI for Drug Effectiveness Across Patient Groups** is a final-year B.Tech major project. Its research dashboard, **DiaCDSS**, brings three separate questions into one workflow: how likely a recorded treatment response is, what drives the model's prediction, and what an observational estimator suggests under explicit assumptions.
 
-The repository includes the synthetic dataset, original model plots and recorded evaluation metadata. The project team’s research materials explain how to interpret each output and where the manuscript and supplied implementation differ.
+[Architecture](#architecture) · [Methodology](#methodology) · [Results](#recorded-results) · [Local setup and API](docs/FINAL_IMPLEMENTATION.md) · [Team and research](#team-and-research)
 
-[Recorded results](#dataset-and-evaluation) · [Original architecture figure](#system-architecture) · [Technical report](docs/TECHNICAL_REPORT.md) · [Data dictionary](docs/DATA.md) · [Setup and artifact requirements](docs/SETUP.md)
+## Architecture
 
-## Contents
+```mermaid
+flowchart LR
+    UI[React dashboard] <--> API[FastAPI]
+    API --> B[Baseline inputs]
+    B --> P[Predictive classifier]
+    B --> C[Standardized K-Means]
+    P --> S[SHAP]
+    P --> W[Predictive what-if]
+    B --> E[AIPW and X-Learner]
+    E --> R[Optional Gemini review]
+    S --> R
+    C --> R
+    API <--> DB[(SQLAlchemy and SQLite)]
+    DB --> M[Retrain and evaluate challenger]
+    M --> V[Version registry and rollback]
+    V --> P
+```
 
-[Problem and research objectives](#problem-and-research-objectives) · [System architecture](#system-architecture) · [Methodology](#methodology) · [Dataset and evaluation](#dataset-and-evaluation) · [Research limitations](#research-limitations) · [Repository contents](#repository-contents) · [Setup documentation](#setup-documentation) · [Paper and documentation](#paper-and-documentation) · [Team and academic guidance](#team-and-academic-guidance) · [Following an input through the research implementation](#following-an-input-through-the-research-implementation)
-
-## Problem and research objectives
-
-Treatment response can vary between patient profiles, while a predicted outcome alone does not explain the model or identify a causal treatment effect. The project investigates how to:
-
-- Predict the recorded treatment-response outcome from baseline demographic, laboratory, regimen and behavioural features.
-- Provide phenotype context and SHAP explanations alongside individual predictions.
-- Distinguish changes in model predictions under what-if edits from adjusted population and conditional treatment-effect estimates.
-- Present these outputs in a research decision-support workflow, with explicit methodological limitations.
-
-## System architecture
-
-The supplied implementation uses a React dashboard embedded in HTML, a FastAPI service and Python analytics modules. The API reads saved model artifacts and JSON summaries; SHAP explains predictions, while the causal module estimates drug-class add-on contrasts.
-
-![Original conceptual architecture from final presentation, slide 13](docs/figures/system-architecture.png)
-
-This original diagram records the team's conceptual design. Its references to treatment suggestions, optimisation and ranking are not validated clinical capabilities. The supplied recommendation module explicitly avoids prescribing and ranking drugs. See [implementation boundaries](docs/IMPLEMENTATION_NOTES.md) for differences between the manuscript, slides and ZIP.
+Predict & Intake displays effectiveness probabilities and cluster assignment. Follow-up outcomes feed the registry. Research views expose historical metrics, curves and cluster summaries. The optional Gemini layer turns structured results into five review points with output validation. It adds no independent quantitative evidence, and its prompts cannot guarantee safe clinical interpretation.
 
 ## Methodology
 
-| Method | Research role | Evidence in this archive |
-| --- | --- | --- |
-| Random Forest | Baseline-feature classification of treatment response | Existing training and API source; saved evaluation metadata |
-| K-Means | Four descriptive patient clusters using six scaled baseline features | Existing clustering source and cluster summaries |
-| SHAP | Local feature attribution for the predictive model | Existing TreeExplainer module; attribution is not causal evidence |
-| DiCE | Diverse counterfactual explanations described in the manuscript | Manuscript method only; no DiCE implementation or dependency found in the ZIP |
-| AIPW | Population average add-on effect, adjusted for measured baseline covariates | Existing five-fold cross-fitted estimator and saved summaries |
-| X-Learner | Conditional average treatment effect (CATE) for a patient covariate profile | Existing EconML implementation, one model per drug class |
+The supplied synthetic CSV has 4,200 records, 32 columns and three visit timepoints. The predictive model uses 14 inputs available at the intended baseline assessment: demographics and V1 labs (age, gender, BMI, HbA1c, glucose and blood pressure), five V1 drug regimen states, and adherence, diet and exercise. Excluding V2 and V3 measurements makes the prediction correspond more closely to the first visit and reduces a source of temporal leakage. Regimen codes 0–3 encode states, not validated dosages. Dataset generation and the timing of every behavioral feature have not been independently verified.
 
-The ZIP implements rule-based predictive what-if edits. For causal estimation, each treatment is baseline drug-class presence (`drug_v1 > 0`), adjusting for other baseline drug classes and patient covariates. Regimen states 0–3 are **not doses**. Follow-up visit variables are excluded from causal adjustment. The manuscript's broader pipeline is described separately in the [technical report](docs/TECHNICAL_REPORT.md).
+The archive uses a stratified 80/20 split with seed 42. Standard SMOTE expands 3,360 training rows to 4,566 while leaving the 840 evaluation rows unresampled. It can interpolate unrealistic encoded categorical states. Random Forest (200 trees, depth 8, balanced class weights) and Gradient Boosting (200 estimators, depth 4, learning rate 0.1) are compared on the same partition. The code does not establish the presentation diagram's Borderline-SMOTE, IQR clipping, fitted calibration, F1 threshold tuning or DiCE stages.
 
-## Dataset and evaluation
+- **Prediction and phenotyping.** Class 0 is Effective (2,854 records) and class 1 is Not Effective (1,346); class 1 is positive for predictive precision, recall and F1. StandardScaler and four-cluster K-Means use age, BMI, three V1 labs and adherence. Clusters characterize the full synthetic cohort and were not validated as clinical phenotypes.
+- **Explanation and scenarios.** TreeExplainer attributes the Random Forest prediction to inputs. The scenario API edits predefined lifestyle/adherence or regimen fields and predicts again. A change in model probability describes fitted model behavior.
+- **Causal estimation.** For each of five drug categories, treatment means baseline presence (code above zero), and the causal outcome is **1 for Effective**. AIPW estimates a cohort-average add-on contrast; an X-Learner estimates conditional contrasts. About 90% of records have multiple baseline categories, so this is not a monotherapy comparison. See the [technical notes](docs/FINAL_IMPLEMENTATION.md#evidence-and-limits) for assumptions and diagnostics.
+- **Model lifecycle.** A configurable trigger starts challenger training from labeled, non-holdout records. The original holdout is reused for tolerance checks before promotion, and the version registry supports reloading and rollback. The defaults include 50 additional outcomes and at least 4,250 labeled rows. Repeated holdout checks limit independent interpretation of later versions.
 
-The supplied CSV contains **4,200 patient records and 32 columns**. Fourteen baseline features are used for prediction. The manuscript reports a stratified **840-record frozen holdout**, with 3,360 development records; the holdout contains 571 majority-class and 269 minority-class observations.
+## Recorded results
 
-The CSV is retained unchanged. It contains numeric fields and sequential synthetic record IDs, with no names, contact details or free-text notes. The synthetic generation procedure was not supplied. No clinician-entered registry records are included. See the [data dictionary](docs/DATA.md).
+These are archived v1 evaluation figures on **840 synthetic records**, not new runs.
 
-The manuscript reports five-fold development cross-validation, training-fold oversampling and a holdout reserved from tuning. The ZIP uses a stratified 80/20 split with seed 42, ordinary SMOTE and fixed model parameters; it selects its saved model by holdout ROC-AUC. These differences limit claims of exact reproduction of the manuscript protocol.
+| Metric | Random Forest | Gradient Boosting | Logistic Regression audit |
+|---|---:|---:|---:|
+| ROC-AUC | 0.7341 | 0.7302 | 0.7300 |
+| Accuracy | 0.6988 | 0.7036 | 0.7262 |
+| Precision (class 1) | 0.5286 | 0.5373 | 0.6345 |
+| Recall (class 1) | 0.5502 | 0.5353 | 0.3420 |
+| F1 (class 1) | 0.5392 | 0.5363 | 0.4444 |
 
-### Verified existing results
+Random Forest was selected for recorded ROC-AUC and had the highest minority-class F1 in these comparisons. Its confusion matrix was `[[439, 132], [121, 148]]` in label order 0, 1. The small AUC differences do not establish statistical superiority. The logistic-regression values come from the supplied blackbook audit summary.
 
-“Verified” here means transcribed and cross-checked against supplied documents and saved metadata; these experiments were **not rerun**.
+After 50 additional synthetic outcomes, v2 recorded ROC-AUC **0.7322** and class-1 F1 **0.5458**. The archived promotion decision accepted the AUC decrease within tolerance. v3 has the same data hash, sample count and metrics, so it does not represent an independent improvement.
 
-| Model / baseline | Accuracy | Precision (class 1) | Recall (class 1) | F1 (class 1) | ROC-AUC | Source |
-| --- | ---: | ---: | ---: | ---: | ---: | --- |
-| Random Forest | **69.9%** | 52.9% | 55.0% | 0.539 | **0.7341** | Manuscript, Table III; ZIP metadata; presentation, slide 14 |
-| Gradient Boosting | 70.36% | 53.73% | 53.53% | 0.5363 | 0.7302 | ZIP metadata; slide 14 rounds accuracy to 70.4% |
-| Always predict majority class | 68.0% | — | — | — | — | Manuscript, Table III |
+## Source and local use
 
-Random Forest was selected for higher ROC-AUC, although Gradient Boosting has higher recorded accuracy. The paper also reports specificity 76.9%, balanced accuracy 66.0% and MCC 0.316. In the supplied predictive encoding, **class 0 = Effective; class 1 = Not Effective**. Thus the class-1 precision, recall and F1 above concern the minority “Not Effective” label.
+The December archive supplies the original FastAPI application, React dashboard and JSX under `src/`. The registry and persistence live in `model_registry.py` and `database.py`; `retrain_engine.py` controls candidate evaluation. See [verified paths and setup](docs/FINAL_IMPLEMENTATION.md) for prerequisites, artifact generation and API categories. The checkout excludes private settings and serialized model binaries, so initialize an isolated copy before attempting launch.
 
-The Random Forest confusion matrix is `[[439, 132], [121, 148]]`, with rows representing actual labels and columns predicted labels in order `[Effective, Not Effective]`.
+This academic prototype takes synthetic inputs. It has no independent clinical validation, and its client-side demo login is not production authentication. It must not be used for prescribing, diagnosis or autonomous treatment decisions.
 
-![Original saved ROC curves](src/models/plots/roc_curves.png)
+## Team and research
 
-Additional original [confusion matrix](src/models/plots/confusion_matrix.png) and [feature importance](src/models/plots/feature_importance.png) plots are included. No figures were regenerated.
+**Group 17, 2026–27** · Artificial Intelligence & Data Science, K. J. Somaiya Institute of Technology, affiliated with the University of Mumbai. Final presentation: 8 December 2026.
 
-The paper's single worked example changes predicted effectiveness from 22.9% to **71.0%** after lifestyle/adherence edits. **71.0% is a scenario probability, not classification accuracy.** Its reported insulin CATE is +9.7 percentage points and population AIPW estimate is +4.3 percentage points. These are synthetic-data estimates, not clinically validated treatment effects; the paper and ZIP differ on the population confidence interval, as documented in the [report](docs/TECHNICAL_REPORT.md).
+**Team:** Aditya Hambire, Kaustubh Jadhav and Shubham Jainapur. **Academic guide:** Prof. D. K. Bathe.
 
-## Research limitations
+Aditya led the literature review, contributed to model development, evaluation and baseline-only feature design, worked on manuscript preparation and interpretation workflows, and presented the research at ISRSD 2026. The system and research are team work.
 
-**Research scope:** All reported experiments use synthetic data. The results do not establish clinical effectiveness, validate prescribing decisions or demonstrate benefit to real patients.
-
-**Research status:** Conference accepted and presented; proceedings publication in progress (status supplied by the project team). The manuscript is withheld while redistribution permission is uncertain; see [paper information](paper/README.md).
-
-- Synthetic data and an undocumented generation process limit external validity; there is no clinical effectiveness evaluation.
-- Predictive discrimination is modest; Random Forest accuracy exceeds the majority baseline by approximately 1.9 percentage points.
-- Causal estimates require consistency, positivity and no unmeasured confounding. They are not dose-response estimates or observed individual treatment effects.
-- SHAP explains model behaviour. Predictive what-if changes do not establish intervention effects.
-- Worked patient outputs are illustrative; held-out causal ground truth and comprehensive subgroup audits are unavailable.
-- Differences between the manuscript and supplied code prevent a claim of exact reproducibility. Calibration, DiCE, the registry and other manuscript components are not established by this ZIP.
-
-## Repository contents
-
-```text
-Cause2Cure/
-├── README.md
-├── requirements.txt          # Original Python requirements, unchanged
-├── CITATION.cff
-├── RIGHTS.md                 # No new software or data licence granted
-├── paper/README.md           # Manuscript citation and distribution status
-├── docs/                     # Technical report, setup, data and provenance
-│   └── figures/              # Original architecture image
-└── src/
-    ├── api.py                # Existing FastAPI service
-    ├── causal.py             # Existing AIPW and X-Learner methods
-    ├── explainability.py     # Existing SHAP integration
-    ├── recommendations.py    # Existing optional Gemini interpretation layer
-    ├── dashboard.html        # Existing frontend; demo credentials removed
-    ├── train_models.py       # Existing training source, not executed
-    ├── train_causal.py       # Existing causal-training entry point, not executed
-    ├── data/                 # Original synthetic CSV
-    ├── models/               # Existing JSON metadata and selected plots only
-    └── tests/                # Existing test source, not executed
-```
-
-## Setup documentation
-
-See [SETUP.md](docs/SETUP.md) for environment preparation and the original artifact paths. The original [requirements.txt](requirements.txt) is preserved; [dependency notes](docs/DEPENDENCIES.md) distinguish declared requirements from manuscript-only libraries.
-
-This is a source and evidence archive. Serialized fitted models and the bundled virtual environment are excluded. The API loads fitted models at import, so a fresh checkout is not a ready-to-run application. No application, training script, test suite, experiment or deployment was executed for this publication task.
-
-## Paper and documentation
-
-- [Manuscript information and publication status](paper/README.md)
-- [Short technical report](docs/TECHNICAL_REPORT.md)
-- [Implementation differences and archival changes](docs/IMPLEMENTATION_NOTES.md)
-- [Dataset dictionary](docs/DATA.md)
-- [Figure provenance](docs/FIGURES.md)
-- [Publication provenance](docs/PROVENANCE.md)
-- [Attribution and rights](RIGHTS.md)
-
-## Team and academic guidance
-
-**Project team:** Aditya Hambire, Kaustubh Jadhav and Shubham Jainapur.
-**Academic guide:** Prof. Devanand Bathe.
-Department of Artificial Intelligence and Data Science, K. J. Somaiya Institute of Technology, Mumbai, India.
-
-No individual contribution allocation is asserted. Please preserve the original team and manuscript attribution. Public availability does not grant a licence; see [RIGHTS.md](RIGHTS.md).
-
-## Following an input through the research implementation
-
-The research question combines several distinct tasks. A classifier predicts the recorded treatment-response label. Clustering supplies descriptive patient context. SHAP explains the classifier's output. Predictive what-if edits recompute an output under changed input values, while the causal module estimates an adjusted treatment contrast. Keeping these outputs identifiable lets a reader understand what evidence each screen provides.
-
-```mermaid
-flowchart TD
-  A[Synthetic baseline records] --> B[Predictive feature preparation]
-  B --> C[Saved classifier]
-  B --> D[Scaled six-feature clustering]
-  C --> E[Probability and SHAP explanation]
-  C --> F[Predictive what-if edits]
-  A --> G[Baseline covariates and treatment presence]
-  G --> H[Cross-fitted AIPW and X-Learner]
-  E --> I[FastAPI and dashboard]
-  D --> I
-  F --> I
-  H --> I
-```
-
-### Treatment definitions and adjustment
-
-`src/causal.py::treatment_indicator` maps a baseline drug field to a binary presence indicator using `drug_v1 > 0`. Adjustment includes age, gender, BMI, baseline HbA1c/glucose/blood pressure, adherence, diet and exercise, together with other baseline drug-presence indicators. The module explicitly identifies follow-up variables as downstream. This structure is central to interpreting an add-on contrast because conditioning on treatment consequences would change the estimand.
-
-The causal module declares five drug classes, propensity clipping at 0.05, a random seed of 42 and 400 bootstrap replicates. Those settings describe the source implementation. They do not independently establish overlap, unconfoundedness or valid clinical transport. Population AIPW and conditional X-Learner outputs answer different questions from the classifier's probability.
-
-### Interpreting the recorded classification result
-
-The confusion matrix provides a concrete view of the recorded Random Forest outcome. With class order `[Effective, Not Effective]`, 439 effective cases and 148 not-effective cases lie on the diagonal, while 132 and 121 lie off it. The minority-class recall is `148 / (121 + 148)`, explaining the approximately 55.0% value in the table. The 587 correct labels out of 840 explain the rounded 69.9% accuracy. These calculations check the reported table's internal consistency without retraining the classifier.
-
-The saved ROC-AUC comparison favors Random Forest by the recorded selection criterion, even though Gradient Boosting has slightly higher accuracy. The result illustrates why the selection metric matters with unequal class counts. Predictive edits, cluster labels and SHAP plots add context to this classifier, while the synthetic-data and protocol qualifications above govern interpretation.
-
-### Navigating and reproducing the archive
-
-| Source | Implementation role |
-|---|---|
-| `src/train_models.py` | Predictive fitting, selection and plotting |
-| `src/train_causal.py`, `src/causal.py` | Causal fitting and effect artifacts |
-| `src/api.py` | Loads fitted artifacts and serves research outputs |
-| `src/explainability.py` | Tree-based feature attribution |
-| `src/recommendations.py` | Rule-based predictive scenario handling |
-| `src/dashboard.html` | Embedded React dashboard |
-| `src/models/` | Published metadata and original plots |
-
-Start with the setup document's artifact inventory before launching the API. The frontend and API also use different port constants in this archive, which must be aligned for a local runtime review. Reproduction should first restore trusted fitted artifacts or establish a separately documented training run, then compare its dataset, split and preprocessing with the recorded protocol. The existing team attribution and rights statement apply throughout this archive.
-
-[22 November documentation checks](docs/DOCUMENTATION_REVIEW.md)
+The paper was accepted and presented at **ISRSD 2026** at Ibn Tofail University, Morocco, 23–24 July 2026, as documented in the supplied project brief. The December dashboard and lifecycle features are described separately from that milestone. See [manuscript status](paper/README.md) and [attribution and rights](RIGHTS.md).
